@@ -1,7 +1,12 @@
 import AppKit
+import os
 import QuickLookThumbnailing
 import ServiceManagement
 import SwiftUI
+
+/// Events worth knowing when something goes wrong; file names and paths are logged as private.
+/// Read with: log show --last 1h --predicate 'subsystem == "io.github.asbestest.sofaonmac"'
+let log = Logger(subsystem: "io.github.asbestest.sofaonmac", category: "sofa")
 
 /// One file (or folder) lying on the sofa.
 struct SofaItem: Identifiable, Codable, Equatable {
@@ -86,7 +91,10 @@ final class SofaModel: ObservableObject {
     }
 
     let folder: URL
-    private let manifest: URL
+    /// Where things go that have no other place: files put into the sofa folder by hand,
+    /// pictures and text dragged out of apps, and files whose original folder is gone.
+    let desktop: URL
+    let manifest: URL
     private let fm = FileManager.default
     private var folderWatch: DispatchSourceFileSystemObject?
     private var syncPending = false
@@ -95,19 +103,34 @@ final class SofaModel: ObservableObject {
         fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Sofaonmac/Auf dem Sofa", isDirectory: true)
     }
+    static var defaultDesktop: URL { fm.urls(for: .desktopDirectory, in: .userDomainMask)[0] }
     private static let fm = FileManager.default
 
-    init(folder: URL = SofaModel.defaultFolder) {
+    init(folder: URL = SofaModel.defaultFolder, desktop: URL = SofaModel.defaultDesktop, watch: Bool = true) {
         self.folder = folder
+        self.desktop = desktop
         manifest = folder.deletingLastPathComponent().appendingPathComponent("sofa.json")
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        if let data = try? Data(contentsOf: manifest),
-           let saved = try? JSONDecoder().decode([SofaItem].self, from: data) {
-            items = saved
-        }
+        items = loadManifest()
         sync()
         items.forEach(loadPreview)
-        watchFolder()
+        if watch { watchFolder() }
+        log.info("Started with \(self.items.count, privacy: .public) things on the sofa")
+    }
+
+    /// The saved list. If it can't be read, it is kept as `sofa.json.broken` before anything overwrites it,
+    /// because it is the only record of where each file came from.
+    private func loadManifest() -> [SofaItem] {
+        guard let data = try? Data(contentsOf: manifest) else { return [] }
+        do {
+            return try JSONDecoder().decode([SofaItem].self, from: data)
+        } catch {
+            let backup = manifest.appendingPathExtension("broken")
+            try? fm.removeItem(at: backup)
+            try? fm.copyItem(at: manifest, to: backup)
+            log.error("sofa.json unreadable, kept a copy as sofa.json.broken: \(error.logCode, privacy: .public) \(error.localizedDescription, privacy: .private)")
+            return []
+        }
     }
 
     /// Files can also leave (dragged out, deleted in Finder) or arrive (put into the folder by hand).
@@ -136,8 +159,12 @@ final class SofaModel: ObservableObject {
 
     func preview(of item: SofaItem) -> Preview {
         if let p = previews[item.id] { return p }
+        return iconPreview(url(of: item))
+    }
+
+    private func iconPreview(_ url: URL) -> Preview {
         // icons default to 32pt; ask for a big one so it stays sharp in the fan
-        let icon = NSWorkspace.shared.icon(forFile: url(of: item).path)
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
         icon.size = NSSize(width: 512, height: 512)
         return Preview(image: icon, isThumbnail: false)
     }
@@ -152,15 +179,20 @@ final class SofaModel: ObservableObject {
         for src in urls {
             // dragged from the fan back onto the sofa: it's already here
             if src.standardizedFileURL.deletingLastPathComponent().path == folder.standardizedFileURL.path { continue }
+            // the sofa folder itself, or a folder it lies in, can't go onto the sofa
+            if folder.standardizedFileURL.path.hasPrefix(src.standardizedFileURL.path + "/") { failed = true; continue }
             let dest = unique(folder.appendingPathComponent(src.lastPathComponent))
+            // like Finder: from another disk (USB stick, network share) it's a copy, the original stays there
+            let moveIt = move && sameVolume(src, folder)
             do {
-                if move { try fm.moveItem(at: src, to: dest) } else { try fm.copyItem(at: src, to: dest) }
+                if moveIt { try fm.moveItem(at: src, to: dest) } else { try fm.copyItem(at: src, to: dest) }
                 landed.append(.new(fileName: dest.lastPathComponent, originalPath: src.path))
             } catch {
-                NSLog("Sofaonmac: couldn't take \(src.path): \(error.localizedDescription)")
+                log.error("Couldn't take \(src.path, privacy: .private): \(error.logCode, privacy: .public) \(error.localizedDescription, privacy: .private)")
                 failed = true
             }
         }
+        if !landed.isEmpty { log.info("\(landed.count, privacy: .public) landed on the sofa") }
         if failed { NSSound.beep() }
         land(landed)
         return landed.count
@@ -170,8 +202,13 @@ final class SofaModel: ObservableObject {
     @discardableResult
     func add(data: Data, named name: String) -> Bool {
         let dest = unique(folder.appendingPathComponent(name))
-        guard (try? data.write(to: dest)) != nil else { NSSound.beep(); return false }
-        let desktop = fm.urls(for: .desktopDirectory, in: .userDomainMask)[0]
+        do {
+            try data.write(to: dest)
+        } catch {
+            log.error("Couldn't write a new file: \(error.logCode, privacy: .public) \(error.localizedDescription, privacy: .private)")
+            NSSound.beep()
+            return false
+        }
         land([.new(fileName: dest.lastPathComponent, originalPath: desktop.appendingPathComponent(name).path)])
         return true
     }
@@ -192,12 +229,12 @@ final class SofaModel: ObservableObject {
     func putBack(_ item: SofaItem) {
         let original = URL(fileURLWithPath: item.originalPath)
         var dir = original.deletingLastPathComponent()
-        if !fm.fileExists(atPath: dir.path) { dir = fm.urls(for: .desktopDirectory, in: .userDomainMask)[0] }
+        if !fm.fileExists(atPath: dir.path) { dir = desktop }
         let dest = unique(dir.appendingPathComponent(original.lastPathComponent))
         do {
             try fm.moveItem(at: url(of: item), to: dest)
         } catch {
-            NSLog("Sofaonmac: couldn't put back \(item.fileName): \(error.localizedDescription)")
+            log.error("Couldn't put back \(item.fileName, privacy: .private): \(error.logCode, privacy: .public) \(error.localizedDescription, privacy: .private)")
             NSSound.beep()
             return
         }
@@ -233,14 +270,25 @@ final class SofaModel: ObservableObject {
 
         let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
         let known = Set(items.map(\.fileName))
-        let desktop = fm.urls(for: .desktopDirectory, in: .userDomainMask)[0]
         let strays = names.filter { !$0.hasPrefix(".") && !known.contains($0) }
             .map { SofaItem.new(fileName: $0, originalPath: desktop.appendingPathComponent($0).path) }
         if !strays.isEmpty { land(strays) }
     }
 
+    /// Atomic: a crash or power cut while saving leaves the old list, never half a file.
     private func save() {
-        if let data = try? JSONEncoder().encode(items) { try? data.write(to: manifest) }
+        do {
+            try JSONEncoder().encode(items).write(to: manifest, options: .atomic)
+        } catch {
+            log.error("Couldn't save sofa.json: \(error.logCode, privacy: .public) \(error.localizedDescription, privacy: .private)")
+        }
+    }
+
+    private func sameVolume(_ a: URL, _ b: URL) -> Bool {
+        let key: Set<URLResourceKey> = [.volumeIdentifierKey]
+        guard let va = try? a.resourceValues(forKeys: key).volumeIdentifier,
+              let vb = try? b.resourceValues(forKeys: key).volumeIdentifier else { return true }
+        return va.isEqual(vb)
     }
 
     private func unique(_ url: URL) -> URL {
@@ -257,8 +305,14 @@ final class SofaModel: ObservableObject {
     }
 
     private func loadPreview(_ item: SofaItem) {
-        Self.makePreview(url(of: item)) { [weak self] p in
-            DispatchQueue.main.async { if let p { self?.previews[item.id] = p } }
+        let url = url(of: item)
+        Self.makePreview(url) { [weak self] p in
+            DispatchQueue.main.async {
+                // no thumbnail (folders, apps …): keep the icon too, so the fan doesn't fetch it again
+                // on every mouse move; and nothing for things that left the sofa in the meantime
+                guard let self, self.items.contains(where: { $0.id == item.id }) else { return }
+                self.previews[item.id] = p ?? self.iconPreview(url)
+            }
         }
     }
 
@@ -270,4 +324,9 @@ final class SofaModel: ObservableObject {
             done(rep.map { Preview(image: $0.nsImage, isThumbnail: true) })
         }
     }
+}
+
+extension Error {
+    /// "NSCocoaErrorDomain 4": says what went wrong without the file names a description contains.
+    var logCode: String { "\((self as NSError).domain) \((self as NSError).code)" }
 }

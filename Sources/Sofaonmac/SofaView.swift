@@ -97,7 +97,8 @@ struct SofaView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
-            .background(Capsule().fill(Color(red: 0.92, green: 0.26, blue: 0.21)))
+            // a slightly deep red: white bold text on it reaches 4.5:1 contrast
+            .background(Capsule().fill(Color(red: 0.85, green: 0.20, blue: 0.16)))
             .overlay(Capsule().strokeBorder(.white.opacity(0.9), lineWidth: 1.5))
             .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
             .fixedSize()

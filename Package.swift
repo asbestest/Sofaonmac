@@ -8,7 +8,12 @@ let package = Package(
         .executableTarget(
             name: "Sofaonmac",
             path: "Sources/Sofaonmac"
-        )
+        ),
+        .testTarget(
+            name: "SofaonmacTests",
+            dependencies: ["Sofaonmac"],
+            path: "Tests/SofaonmacTests"
+        ),
     ],
     swiftLanguageModes: [.v5]
 )

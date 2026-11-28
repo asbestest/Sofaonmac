@@ -27,8 +27,31 @@ The Xcode Command Line Tools are enough.
 
 ```sh
 scripts/build.sh --install        # build, copy to /Applications, start
-scripts/package.sh                # dist/Sofaonmac.zip for sharing
+scripts/test.sh                   # run the tests
+scripts/package.sh                # tests, then dist/Sofaonmac.zip for sharing
 scripts/add-sofa.sh <image> <id>  # cut out a new seat, then add it to SofaStyle.swift
 ```
 
 Texts are written in English in the code; the German translations are in `Resources/de.lproj/Localizable.strings`.
+
+## Where things are
+
+- The files on the chair: `~/Library/Application Support/Sofaonmac/Auf dem Sofa` (Settings › Sofa folder › In Finder)
+- Where each one came from: `~/Library/Application Support/Sofaonmac/sofa.json`
+- Settings: the app's defaults (`io.github.asbestest.sofaonmac`)
+
+Files dragged from another disk (USB stick, network share) are copied, like Finder does; the original stays where it was.
+Nothing leaves your Mac: the app makes no network connections.
+
+## Troubleshooting
+
+- **A file didn't land (beep):** the app couldn't move it, for example because it's locked or you lack permission.
+  The log says why:
+  ```sh
+  log show --last 1h --predicate 'subsystem == "io.github.asbestest.sofaonmac"' --info
+  ```
+  File names in it are hidden as `<private>`.
+- **"Put back" puts a file on the desktop:** its original folder no longer exists.
+- **`sofa.json.broken` appeared:** the list of original places couldn't be read. The files are all still on the chair;
+  put back now sends them to the desktop. The old list is kept in that file.
+- **Opening the app does nothing:** it lives in the menu bar (chair icon). Opening it again shows the settings.

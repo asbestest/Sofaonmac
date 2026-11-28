@@ -226,6 +226,18 @@ final class SofaHostView: NSHostingView<SofaView> {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // MARK: VoiceOver: the chair is one button that says what's on it and opens the fan
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? {
+        "Sofaonmac, " + (model?.countText ?? "")
+    }
+    override func accessibilityPerformPress() -> Bool {
+        panel?.onClick?()
+        return true
+    }
+
     // MARK: Mouse
 
     override func mouseDown(with event: NSEvent) {

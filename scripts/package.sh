@@ -1,7 +1,8 @@
 #!/bin/sh
-# Builds the app and packs it with the instructions into dist/Sofaonmac.zip, ready to send to friends.
+# Runs the tests, builds the app and packs it with the instructions into dist/Sofaonmac.zip, ready to send to friends.
 set -e
 cd "$(dirname "$0")/.."
+scripts/test.sh   # no zip if a test fails
 scripts/build.sh
 rm -rf dist
 mkdir -p dist/Sofaonmac

@@ -94,13 +94,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let n = model.items.count
         showItem.title = model.visible ? L("Put chair away") : L("Set up chair")
         openItem.title = n == 0 ? L("Rummage") : L("Rummage") + " (\(n))"
-        openItem.isEnabled = n > 0 && model.visible
+        openItem.isEnabled = n > 0
         putBackItem.isEnabled = n > 0
         for i in sizeItems { i.state = i.tag == model.size.rawValue ? .on : .off }
     }
 
     @objc private func toggleSofa() { model.visible.toggle() }
-    @objc private func openFan() { controller.openFan() }
+    @objc private func openFan() {
+        // the things are reachable even while the chair is put away: it comes back out first
+        if !model.visible { model.visible = true }
+        controller.openFan()
+    }
     @objc private func putBackAll() { controller.putBackAll() }
     @objc private func pickSize(_ sender: NSMenuItem) { model.size = SofaSize(rawValue: sender.tag) ?? .medium }
     @objc private func openSettings() { showSettings() }
